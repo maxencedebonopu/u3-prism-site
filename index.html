@@ -455,6 +455,7 @@ body{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 96px)}
       <a class="navlink" href="#feynman"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Feynman</a>
       <a class="navlink" href="#errors"><svg viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/></svg>My errors</a>
       <a class="navlink" href="#exam"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>Exam</a>
+      <a class="navlink" href="#challenges" data-chal hidden><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg>Challenges</a>
       <a class="navlink" href="#progress"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 16v-4M11 16V8M16 16v-6M21 16V5"/></svg>Progress</a>
       <a class="navlink" href="#glossary"><svg viewBox="0 0 24 24"><path d="M4 7V5h11v2M9.5 5v14M7 19h5"/><path d="M14 13h6M17 13v6"/></svg>Glossary</a>
     </nav>
@@ -516,6 +517,8 @@ async function rpc(fn,args){const r=await fetch(SUPA.url.replace(/\/$/,'')+'/res
   if(!r.ok){const m=(j&&(j.message||j.hint))||('http '+r.status);throw new Error(m)}return j}
 function cloudFor(tok){let all=null;const load=()=>all||(all=rpc('u3_load',{t:tok}).catch(e=>{all=null;if(/signed_out/.test(e.message))signOut();throw e}));
   return {rpc,
+    /* token-bound call for the u3_chal_* functions (challenges.js) */
+    call:(fn,args)=>rpc(fn,Object.assign({t:tok},args||{})).catch(e=>{if(/signed_out/.test(e.message))signOut();throw e}),
     doc:subj=>({get:async()=>{const m=(await load())||{};const x=m[subj];return {exists:!!(x&&x.s),data:()=>x}},
       set:o=>rpc('u3_save',{t:tok,p_subj:subj,p_s:o.s}).then(()=>{if(all)all=all.then(m=>Object.assign(m||{},{[subj]:{s:o.s,updated:Date.now()}}))})}),
     admin:()=>rpc('u3_admin',{t:tok})}}
@@ -767,6 +770,286 @@ D.noise={
 // how the cold mode asks for the final result
 D.ask={"dep":"the yearly depreciation","ror":"the rate of return (in %)","real":"the real interest rate (in %)","expr":"the expected return (in %)","coe":"the cost of equity (in %)","ear":"the effective annual rate (in %)","irr1":"the IRR (in %)","pbp":"the payback period (years)","ddm":"the share price today","roe":"the leverage (assets ÷ equity)","lev":"the ROE (in %)","npv1":"the NPV","bond":"the bond price","semi":"the bond price","fcf":"the free cash flow","nwc":"the operating cash flow","ocf":"the operating cash flow","share":"the centre's share of the rent","uow":"the cost of the unit of work (per kg)","pcost":"the purchase cost per kg","cprice":"the result","vcm":"the profitability ratio (in %)","bep":"the break-even point (turnover)","safe":"the operating leverage","scm":"the SCM rate (in %)","nights":"the number of single nights","stock":"the final stock","budget":"the number of units to produce","wac":"the weighted average cost per metre","avg":"the average cost per unit","marg":"the marginal cost per unit","pvgo":"the PVGO","perp":"the present value","gperp":"the present value","fv":"the future value"};
 window.DRILLS=D;
+})();
+</script><script>/* U3 Prism · Challenges ("Défis") between accounts.
+   Same 10 questions for every player, played whenever they want, one try each, ranked by score then time.
+   Needs the hub build and an online account (window.ACCT.cloud.call → Supabase u3_chal_* functions, see supabase-defis.sql).
+   Without that, CHAL.on() is false and the engine hides every entry point. Only score and time are sent, never the answers.
+   Pages (engine routes): #challenges (home: daily draw, join, create) and #challenge-<CODE> (challenge, ranking, play, result). */
+window.CHAL=(function(){
+"use strict";
+const N=10, DIFF={easy:'Easy',medium:'Medium',hard:'Hard'};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const plain=s=>String(s==null?'':s).replace(/\{([^}|]+)(?:\|[^}]+)?\}/g,'$1');
+const META=()=>window.HUBMETA||[];
+const CS=()=>window.COURSES||{};
+const cloud=()=>window.ACCT&&window.ACCT.cloud;
+const on=()=>!!(window.HUB&&window.COURSES&&window.HUBMETA&&cloud()&&typeof cloud().call==='function');
+const call=(fn,args)=>cloud().call(fn,args);
+const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const lk=x=>(window.ACCT&&window.ACCT.k?window.ACCT.k(x):x);
+const lget=k=>{try{return JSON.parse(localStorage.getItem(lk(k))||'null')}catch(e){return null}};
+const lput=(k,v)=>{try{localStorage.setItem(lk(k),JSON.stringify(v))}catch(e){}};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fmtMs=ms=>{if(ms==null)return '—';const s=Math.max(0,Math.round(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const metaOf=id=>META().find(m=>m.id===id)||{label:id,accent:'',short:id};
+const subjName=id=>{const m=metaOf(id);return m.label||(CS()[id]||{}).subject||id};
+
+/* ---------- questions ---------- */
+// playable in a challenge: auto-marked (MCQ or calculation), not a retention probe (those must stay unseen)
+const playable=i=>{const t=i.type||'mcq';return i.role!=='control'&&!i.lab&&((t==='mcq'&&i.o&&i.o[i.a])||(t==='calc'&&Array.isArray(i.steps)&&i.answer!=null))};
+const IX={};
+function index(sid){if(IX[sid])return IX[sid];const C=CS()[sid];if(!C)return null;
+  const con=Object.fromEntries(C.concepts.map(c=>[c.id,c]));
+  return IX[sid]={C,it:Object.fromEntries(C.items.map(i=>[i.id,Object.assign({type:'mcq'},i)])),con}}
+function itemOf(r){const x=index(r[0]);return x?x.it[r[1]]||null:null}
+function chOf(sid,i){const x=index(sid);const c=x&&x.con[i.c];return c?c.ch:null}
+// same scale as the engine's ramp: Bloom level, then calculation steps, then long statements
+const diffOf=i=>({R:0,U:1,Ap:2,An:3}[i.bloom]??2)+(i.type==='calc'?Math.min(2,(i.steps||[]).length/2):0)+(String(i.q||'').length>280?0.6:0);
+const levelOf=i=>{const d=diffOf(i);return d<=1?'easy':d<=2.6?'medium':'hard'};
+const subjects=()=>META().map(m=>m.id).filter(id=>CS()[id]);
+function poolOf(f){const out=[];subjects().forEach(sid=>{const x=index(sid);Object.values(x.it).forEach(i=>{if(playable(i)&&(!f||f(sid,i)))out.push([sid,i.id])})});return out}
+const shuffle=(a,r)=>{a=a.slice();r=r||Math.random;for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const byDiff=refs=>refs.map(r=>({r,d:diffOf(itemOf(r))})).sort((a,b)=>a.d-b.d).map(x=>x.r);
+const key=r=>r[0]+'|'+r[1];
+
+/* Daily draw: the 10 ids come from the date only (seeded), over every subject. Same data → same list on every device.
+   The first player of the day stores it on the server, so everyone plays exactly that list even across versions. */
+function hash32(s){let h=2166136261>>>0;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h>>>0}
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296}}
+function dailyIds(day){const r=mulberry(hash32('u3-daily|'+day));
+  const subs=subjects().slice().sort();const by={};
+  subs.forEach(s=>{by[s]=Object.values(index(s).it).filter(playable).map(i=>i.id).sort()});
+  const order=shuffle(subs,r),out=[],used=new Set();let k=0,guard=0;
+  while(out.length<N&&guard++<500){const s=order[k++%order.length];const L=by[s].filter(id=>!used.has(s+'|'+id));if(!L.length)continue;
+    const id=L[Math.floor(r()*L.length)];used.add(s+'|'+id);out.push([s,id])}
+  return out}
+
+/* Most-missed questions, from the history already saved for each subject (S.log: {i,ok,t,m}). */
+async function stateOf(sid){const C=CS()[sid];let a=null,b=null;
+  try{b=JSON.parse(localStorage.getItem(lk(C.store||(C.id+'-v1')))||'null')}catch(e){}
+  try{const CL=cloud();if(CL){const s=await CL.doc(C.id).get();if(s.exists)a=s.data().s}}catch(e){}
+  const last=S=>S&&S.log&&S.log.length?S.log[S.log.length-1].t||0:0;
+  return (last(b)>last(a)?b:a)||b||{}}
+async function missed(max){const rows=[],now=Date.now();
+  for(const sid of subjects()){const x=index(sid),S=await stateOf(sid),sc={};
+    (S.log||[]).forEach(l=>{const it=x.it[l.i];if(!it||l.m==='ret'||!playable(it))return;const o=sc[l.i]||(sc[l.i]={w:0,r:0,t:0});if(l.ok)o.r++;else{o.w++;o.t=Math.max(o.t,l.t||0)}});
+    Object.entries(sc).forEach(([id,o])=>{if(!o.w)return;const s=o.w-o.r*0.6+(o.t>now-14*864e5?0.5:0);if(s>0)rows.push({r:[sid,id],s,t:o.t})})}
+  return rows.sort((a,b)=>b.s-a.s||b.t-a.t).slice(0,max).map(x=>x.r)}
+
+/* Roulette / simple modes: pick 10 from a filter, relaxing it when the pool is too small. */
+function pickFrom(tries){const got=[],seen=new Set();
+  for(const f of tries){if(got.length>=N)break;shuffle(poolOf(f)).forEach(r=>{if(got.length<N&&!seen.has(key(r))){seen.add(key(r));got.push(r)}})}
+  return byDiff(got)}
+function rouletteDraw(){const subs=subjects();const sid=subs[Math.floor(Math.random()*subs.length)];const C=CS()[sid];
+  const ch=C.chapters[Math.floor(Math.random()*C.chapters.length)].n;const lv=Object.keys(DIFF)[Math.floor(Math.random()*3)];
+  const items=pickFrom([(s,i)=>s===sid&&chOf(s,i)===ch&&levelOf(i)===lv,(s,i)=>s===sid&&chOf(s,i)===ch,(s,i)=>s===sid&&levelOf(i)===lv,s=>s===sid]);
+  return {sid,ch,lv,items}}
+const unitOf=sid=>(CS()[sid]||{}).unit||'Chapter';
+const chTitle=(sid,n)=>{const c=(CS()[sid]||{chapters:[]}).chapters.find(x=>x.n===n);return unitOf(sid)+' '+n+(c?': '+c.title:'')};
+
+/* ---------- errors ---------- */
+function msg(e){const m=String((e&&e.message)||e||'');
+  if(/Failed to fetch|NetworkError|Load failed/i.test(m))return 'No connection. Challenges need the internet; the rest of Prism works offline.';
+  if(/Could not find the function|PGRST202|does not exist/i.test(m))return 'Challenges are not set up on the server yet (supabase-defis.sql has to be run once in Supabase).';
+  const T={not_found:'No challenge with this code.',already_played:'You already played this challenge: one try each.',frozen:'This challenge is already frozen: nobody can add questions now.',
+    full:'This challenge already has 10 players bringing questions.',too_many:'You created many challenges today. Try again tomorrow.',bad_items:'Some questions could not be read.',
+    not_frozen:'The creator has not frozen this challenge yet.',forbidden:'Only the creator can do this.',empty:'No questions to play yet: someone has to bring some first.',signed_out:'You are signed out. Sign in again.'};
+  for(const k in T)if(m.includes(k))return T[k];return 'Something went wrong. Try again.'}
+
+/* ---------- small helpers ---------- */
+let CTX=null, PLAY=null;
+function css(){if(document.getElementById('chal-css'))return;const s=document.createElement('style');s.id='chal-css';s.textContent=`
+.chal-code{font:800 clamp(34px,7vw,56px)/1 var(--f-mono);letter-spacing:.14em;word-break:break-all}
+.chal-tbl{width:100%;border-collapse:collapse;font-size:15px}
+.chal-tbl th{font:500 11px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.chal-tbl td{padding:9px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.chal-tbl tr.me td{background:color-mix(in srgb,var(--accent) 12%,transparent);font-weight:600}
+.chal-tbl td:first-child{font:700 15px var(--f-mono);width:3.2em}
+.chal-modes{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+.chal-modes > *{min-width:0;align-content:start}
+.chal-wheelbox{position:relative;width:min(220px,70vw);aspect-ratio:1;margin:4px auto}
+.chal-wheel{position:absolute;inset:0;border-radius:50%;border:3px solid var(--line-2);transition:transform 2.6s cubic-bezier(.17,.67,.2,1)}
+.chal-wheel span{position:absolute;left:50%;top:50%;font:700 12px var(--f-mono);color:#111;transform-origin:0 0}
+.chal-ptr{position:absolute;left:50%;top:-6px;transform:translateX(-50%);width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-top:20px solid var(--ink);z-index:1}
+.chal-reels{display:grid;gap:6px}
+.chal-reel{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--glass-2);font-size:14px;min-width:0}
+.chal-reel b{font-family:var(--f-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);flex:none}
+.chal-reel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.chal-clock{font:700 15px var(--f-mono);font-variant-numeric:tabular-nums}
+.chal-join{display:flex;gap:8px;flex-wrap:wrap}.chal-join input{flex:1 1 140px;text-transform:uppercase;letter-spacing:.12em;font-family:var(--f-mono)}
+.chal-list a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;text-decoration:none}
+.chal-list a:hover{background:var(--glass-2)}
+.chal-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}`;document.head.appendChild(s)}
+function setSubj(sid){if(!sid)return;document.documentElement.dataset.subject=sid;const m=metaOf(sid);
+  if(m.fonts&&!document.getElementById('font-'+sid)){const l=document.createElement('link');l.rel='stylesheet';l.href=m.fonts;l.id='font-'+sid;document.head.appendChild(l)}}
+function restore(){if(CTX&&CTX.C)document.documentElement.dataset.subject=CTX.C.id}
+const shareUrl=code=>location.href.split('#')[0]+'#'+(CTX&&CTX.C?CTX.C.id+'--':'')+'challenge-'+code;
+const go=code=>{location.hash='#challenge-'+code};
+const kindLabel=k=>({daily:'Daily draw',rigged:'Rigged challenge',roulette:'Roulette',simple:'Challenge'}[k]||'Challenge');
+function wait(el,t){el.innerHTML=`<section class="card"><p class="muted"><span class="spin"></span> ${esc(t||'Loading…')}</p></section>`}
+function fail(el,e,back){el.innerHTML=`<section class="card"><h2 style="font-size:24px">Challenges</h2><div class="flag"><b>Not available</b><p>${esc(msg(e))}</p></div><div class="row">${back?'<a class="btn" href="#challenges">All challenges</a>':''}<a class="btn" href="#today">Back to today</a></div></section>`}
+function offPage(el){el.innerHTML=`<section class="hero"><div class="eyebrow">Challenges</div><h1>Play with friends</h1><p class="muted">Challenges compare your score with other accounts, so they need an online account. Open Prism from its online version and sign in with your username. Everything else in Prism works without it.</p></section><p><a class="btn" href="#today">Back to today</a></p>`}
+
+/* ---------- home ---------- */
+async function home(el){css();restore();wait(el);let M;
+  try{M=await call('u3_chal_mine',{p_day:today()})}catch(e){return fail(el,e)}
+  if(!el.isConnected||!/^#(\w+--)?challenges$/.test(location.hash))return;
+  const T=M.today,me=T&&T.me,streak=M.streak||0;
+  const dTxt=me&&me.finished?`Played: ${me.score}/${me.total} in ${fmtMs(me.ms)}, rank ${me.rank} of ${T.players}.`:me?'Started: finish it before midnight.':'10 questions from every subject, the same for everyone today.';
+  el.innerHTML=`<section class="hero"><div class="eyebrow"><span class="live"></span>Challenges</div><h1>Same questions, <span class="grad">who wins</span></h1>
+    <p class="muted">Ten questions, identical for every player, played whenever you want. One try each. Ranked by score, then by the shortest time. Only your score and time are shared.</p></section>
+  <section class="bento">
+    <div class="tile feat"><div class="stack"><span class="lbl">Daily draw · ${esc(new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}))}</span><h2>${me&&me.finished?'Today is done':'Today’s 10 questions'}</h2><p class="muted">${esc(dTxt)}</p></div><button type="button" class="btn" id="chday">${me&&me.finished?'See the ranking':me?'Continue':'Play today’s draw'}</button></div>
+    <div class="tile"><span class="lbl">Streak</span><div class="big">${streak}<small> day${streak===1?'':'s'}</small></div><span class="small muted">${streak?(me&&me.finished?'Daily draws in a row. Come back tomorrow to keep it.':'Daily draws in a row. Play today to keep it.'):'Play the daily draw each day to build a streak.'}</span></div>
+    <div class="tile"><span class="lbl">Join with a code</span><form class="chal-join" id="chjoin"><input type="text" id="chcode" maxlength="8" placeholder="ABC234" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Challenge code"><button type="submit" class="primary">Join</button></form><span class="small muted" id="chjerr" aria-live="polite"></span></div>
+  </section>
+  <section class="stack"><h2 style="font-size:clamp(24px,3vw,32px)">Create a challenge</h2><p class="muted">You get a short code and a link to send. Friends who open it play the same 10 questions.</p>
+    <div class="chal-modes">
+      <article class="card" id="m-rig"><span class="lbl">1 · Rigged</span><h3 style="font-size:22px">Bring your mistakes</h3><p class="muted small">Each player brings the questions they miss most (from their history). The challenge mixes them in turn: 5 each for two players, fewer each when more join. Friends join with the code, then you freeze it.</p><p class="small" id="rign"><span class="spin"></span> Reading your history…</p><button type="button" class="primary" id="riggo" disabled>Create</button></article>
+      <article class="card" id="m-rou"><span class="lbl">2 · Roulette</span><h3 style="font-size:22px">Spin the wheel</h3>
+        <div class="chal-wheelbox"><div class="chal-ptr" aria-hidden="true"></div><div class="chal-wheel" id="wheel" aria-hidden="true"></div></div>
+        <div class="chal-reels" aria-live="polite"><div class="chal-reel"><b>Subject</b><span id="r1">?</span></div><div class="chal-reel"><b>Part</b><span id="r2">?</span></div><div class="chal-reel"><b>Level</b><span id="r3">?</span></div></div>
+        <div class="row"><button type="button" id="spin">Spin</button><button type="button" class="primary" id="rougo" disabled>Create</button></div><p class="small muted" id="roun"></p></article>
+      <article class="card" id="m-sim"><span class="lbl">3 · Simple</span><h3 style="font-size:22px">Pick the scope</h3>
+        <label class="lbl" for="sscope">Questions from</label><select id="sscope"><option value="subject">One subject</option><option value="chapter">One chapter</option><option value="all">Everything</option></select>
+        <label class="lbl" for="ssubj">Subject</label><select id="ssubj">${subjects().map(s=>`<option value="${esc(s)}"${CTX&&CTX.C&&CTX.C.id===s?' selected':''}>${esc(subjName(s))}</option>`).join('')}</select>
+        <label class="lbl" for="sch" id="schl">Chapter</label><select id="sch"></select>
+        <button type="button" class="primary" id="simgo">Create</button></article>
+    </div><p class="small muted" id="cherr" aria-live="polite"></p></section>
+  ${(M.list||[]).length?`<section class="card"><h2 style="font-size:22px">My challenges</h2><div class="chal-list">${M.list.map(x=>`<a href="#challenge-${esc(x.code)}"><span><b>${esc(x.title)}</b><br><span class="small muted">${esc(kindLabel(x.kind))} · ${esc(x.code)} · ${x.players} player${x.players===1?'':'s'}${x.status==='open'?' · open, not frozen':''}</span></span><span class="mono small">${x.done?`#${x.rank} · ${x.score}/${x.total}`:x.status==='open'?'open':'to play'}</span></a>`).join('')}</div></section>`:''}`;
+  const err=el.querySelector('#cherr');
+  const create=async(btn,kind,title,items,params)=>{btn.disabled=true;err.textContent='';
+    try{const r=await call('u3_chal_create',{p_kind:kind,p_title:title,p_items:items,p_params:params||{}});go(r.code)}catch(e){err.textContent=msg(e);btn.disabled=false}};
+  el.querySelector('#chday').addEventListener('click',async e=>{const b=e.currentTarget;b.disabled=true;
+    try{if(T)return go(T.code);const r=await call('u3_chal_daily',{p_day:today(),p_items:dailyIds(today())});go(r.code)}catch(x){err.textContent=msg(x);b.disabled=false;err.scrollIntoView({block:'center'})}});
+  el.querySelector('#chjoin').addEventListener('submit',e=>{e.preventDefault();const v=el.querySelector('#chcode').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+    if(v.length!==6){el.querySelector('#chjerr').textContent='A code has 6 letters or digits.';return}go(v)});
+  // rigged
+  const rn=el.querySelector('#rign'),rg=el.querySelector('#riggo');let mine=[];
+  missed(10).then(m=>{mine=m;rn.innerHTML=m.length?`You bring <b>${m.length}</b> question${m.length>1?'s':''} you missed most.`:'No missed questions in your history yet: your side will be random questions. Practise a bit first for a real rigged challenge.';rg.disabled=false}).catch(()=>{rn.textContent='Could not read your history.';rg.disabled=false});
+  rg.addEventListener('click',()=>create(rg,'rigged','Rigged · @'+(window.ACCT.name||'?'),mine,{}));
+  // roulette
+  const subs=subjects(),seg=360/subs.length,wh=el.querySelector('#wheel');let draw=null,rot=0;
+  wh.style.background='conic-gradient('+subs.map((s,i)=>`${metaOf(s).accent||'#888'} ${i*seg}deg ${(i+1)*seg}deg`).join(',')+')';
+  wh.innerHTML=subs.map((s,i)=>{const a=((i+.5)*seg-90)*Math.PI/180;return `<span style="left:${(50+33*Math.cos(a)).toFixed(2)}%;top:${(50+33*Math.sin(a)).toFixed(2)}%;transform:translate(-50%,-50%) rotate(${((i+.5)*seg).toFixed(1)}deg)">${esc(metaOf(s).short||s)}</span>`}).join('');
+  if(RM())wh.style.transition='none';
+  const r1=el.querySelector('#r1'),r2=el.querySelector('#r2'),r3=el.querySelector('#r3'),rg2=el.querySelector('#rougo'),sp=el.querySelector('#spin');
+  sp.addEventListener('click',()=>{draw=rouletteDraw();sp.disabled=true;rg2.disabled=true;r1.textContent=r2.textContent=r3.textContent='…';
+    const i=subs.indexOf(draw.sid);rot=rot-(rot%360)+360*5+(360-(i+.5)*seg);wh.style.transform=`rotate(${rot}deg)`;
+    const C=CS()[draw.sid],chs=C.chapters.map(c=>c.n),lvs=Object.values(DIFF);let n=0;
+    const tick=setInterval(()=>{n++;r2.textContent=unitOf(draw.sid)+' '+chs[n%chs.length];r3.textContent=lvs[n%3]},90);
+    setTimeout(()=>{clearInterval(tick);if(!el.isConnected)return;r1.textContent=subjName(draw.sid);r2.textContent=chTitle(draw.sid,draw.ch);r2.title=r2.textContent;r3.textContent=DIFF[draw.lv];
+      const exact=draw.items.filter(r=>chOf(r[0],itemOf(r))===draw.ch&&levelOf(itemOf(r))===draw.lv).length;
+      el.querySelector('#roun').textContent=exact<N?`Only ${exact} question${exact===1?'':'s'} match exactly: completed with the closest ones from the same ${exact?unitOf(draw.sid).toLowerCase()+' or ':''}subject.`:'';
+      sp.disabled=false;sp.textContent='Spin again';rg2.disabled=!draw.items.length},RM()?50:2700)});
+  rg2.addEventListener('click',()=>{if(draw)create(rg2,'roulette',`Roulette · ${metaOf(draw.sid).short||draw.sid} · ${unitOf(draw.sid)} ${draw.ch} · ${DIFF[draw.lv]}`,draw.items,{subj:draw.sid,ch:draw.ch,diff:draw.lv})});
+  // simple
+  const sc=el.querySelector('#sscope'),ss=el.querySelector('#ssubj'),sh=el.querySelector('#sch'),shl=el.querySelector('#schl');
+  const fillCh=()=>{const C=CS()[ss.value];sh.innerHTML=C.chapters.map(c=>`<option value="${c.n}">${esc(unitOf(ss.value)+' '+c.n+': '+c.title)}</option>`).join('');shl.textContent=unitOf(ss.value)};
+  const vis=()=>{ss.hidden=el.querySelector('label[for=ssubj]').hidden=sc.value==='all';sh.hidden=shl.hidden=sc.value!=='chapter'};
+  ss.addEventListener('change',fillCh);sc.addEventListener('change',vis);fillCh();vis();
+  el.querySelector('#simgo').addEventListener('click',e=>{const s=ss.value,n=+sh.value,v=sc.value;
+    const items=v==='all'?pickFrom([null]):v==='subject'?pickFrom([x=>x===s]):pickFrom([(x,i)=>x===s&&chOf(x,i)===n,x=>x===s]);
+    const title=v==='all'?'Everything · all subjects':v==='subject'?subjName(s):`${metaOf(s).short||s} · ${unitOf(s)} ${n}`;
+    create(e.currentTarget,'simple',title,items,{scope:v,subj:v==='all'?null:s,ch:v==='chapter'?n:null})});
+}
+
+/* ---------- one challenge ---------- */
+function board(ch){const me=window.ACCT.name;
+  if(!ch.board.length)return '<p class="muted">Nobody has finished it yet. Be the first.</p>';
+  return `<div style="overflow-x:auto"><table class="chal-tbl"><thead><tr><th>#</th><th>Player</th><th>Score</th><th>Time</th></tr></thead><tbody>${ch.board.map(b=>`<tr${b.name===me?' class="me"':''}><td>${b.rank}</td><td>@${esc(b.name)}</td><td>${b.score}/${b.total}</td><td>${fmtMs(b.ms)}</td></tr>`).join('')}</tbody></table></div>${ch.playing?`<p class="small muted">${ch.playing} player${ch.playing>1?'s are':' is'} playing now.</p>`:''}`}
+function correction(ch,saved){if(!saved||!saved.ans||!ch.items)return '';
+  const rows=ch.items.map((r,k)=>{const it=itemOf(r),a=saved.ans[k];if(!it||!a)return '';const x=index(r[0]),con=x.con[it.c];
+    const right=it.type==='mcq'?plain(it.o[it.a][0]):it.steps.map(s=>s[0]+': '+s[1]).join(' · ');
+    const yours=a.miss?'(question not available in your version)':it.type==='mcq'?(a.pick!=null&&it.o[a.pick]?plain(it.o[a.pick][0]):'—'):(a.val||'—');
+    return `<div class="why${a.ok?'':' bad'}"><p class="small"><span class="chal-dot" style="background:${metaOf(r[0]).accent}"></span>${esc(subjName(r[0]))} · ${k+1}</p><p><b>${esc(plain(it.q))}</b></p>${a.ok?`<p>✓ ${esc(right)}</p>`:`<p>Your answer: ${esc(yours)}</p><p>Right answer: <b>${esc(right)}</b></p>`}${it.why?`<p class="small">${esc(plain(it.why))}</p>`:''}${con?`<p class="small"><a href="#${esc(r[0])}--c-${esc(con.id)}">Open the concept: ${esc(plain(con.title))}</a></p>`:''}</div>`}).join('');
+  return `<section class="card"><h2 style="font-size:22px">Correction</h2><div class="stack">${rows}</div></section>`}
+async function page(el,code){css();restore();wait(el);let ch;
+  try{ch=await call('u3_chal_get',{p_code:code})}catch(e){return fail(el,e,true)}
+  if(!el.isConnected||!location.hash.toUpperCase().endsWith('CHALLENGE-'+code))return;
+  const saved=lget('chal-'+code);
+  // a finished try whose score did not reach the server (no connection): send it now
+  if(saved&&saved.done&&ch.me&&!ch.me.finished){try{ch=await call('u3_chal_submit',{p_code:code,p_score:saved.score,p_ms:saved.ms})}catch(e){}}
+  const me=window.ACCT.name,isC=ch.creator===me,M=ch.me,url=shareUrl(code);
+  let act='';
+  if(M&&M.finished)act=`<div class="tile feat" style="grid-column:1/-1"><div class="stack"><span class="lbl">Your result</span><h2>Rank ${M.rank} of ${ch.players}</h2><p class="muted">${M.score}/${M.total} correct · ${fmtMs(M.ms)}</p></div></div>`;
+  else if(ch.status==='open'){const pool=ch.pool.map(p=>`@${esc(p.name)} (${p.n})`).join(', ')||'nobody yet';
+    act=`<section class="panel"><b>Open: players are bringing their mistakes</b><p class="small muted">In the mix: ${pool}. ${isC?'Freeze it when everyone has joined: the 10 questions are then fixed and everyone can play.':'Waiting for @'+esc(ch.creator||'?')+' to freeze it. Come back with the same link.'}</p>
+      <div class="row">${ch.joined?'<span class="chip ok">Your questions are in</span>':'<button type="button" class="primary" id="cjoin">Add my most-missed questions</button>'}${isC?'<button type="button" class="primary" id="cfreeze">Freeze and play</button>':'<button type="button" id="cref">Refresh</button>'}</div><p class="small muted" id="cmsg" aria-live="polite"></p></section>`}
+  else act=`<section class="panel"><b>${M?'You started this challenge':'Ready when you are'}</b><p class="small muted">${ch.items.length} questions · the clock runs from the first question to the last · no going back · the correction comes at the end. ${M?'Your clock is still running.':'You get one try.'}</p><div class="row"><button type="button" class="primary" id="cstart">${M?'Continue':'Start the challenge'}</button></div><p class="small muted" id="cmsg" aria-live="polite"></p></section>`;
+  el.innerHTML=`<section class="hero"><div class="eyebrow">${esc(kindLabel(ch.kind))}${ch.creator&&ch.kind!=='daily'?' · by @'+esc(ch.creator):''}</div><h1 style="font-size:clamp(30px,5vw,56px)">${esc(ch.title)}</h1></section>
+    <section class="card"><div class="row between" style="flex-wrap:wrap;gap:14px"><div class="stack" style="gap:6px"><span class="lbl">Code</span><span class="chal-code">${esc(ch.code)}</span></div>
+      <div class="row" style="flex-wrap:wrap"><button type="button" id="ccopy">Copy the link</button>${navigator.share?'<button type="button" id="cshare">Share</button>':''}</div></div>
+      <input type="text" readonly value="${esc(url)}" aria-label="Link to this challenge" id="curl"></section>
+    ${act}
+    <section class="card"><h2 style="font-size:22px">Ranking</h2>${board(ch)}<p class="small muted">Score first, then the shortest time.</p></section>
+    ${M&&M.finished?correction(ch,saved):''}
+    <div class="row"><a class="btn" href="#challenges">All challenges</a><a class="btn" href="#today">Back to today</a></div>`;
+  const $=s=>el.querySelector(s),say=t=>{const m=$('#cmsg');if(m)m.textContent=t};
+  $('#ccopy').addEventListener('click',async e=>{try{await navigator.clipboard.writeText(url);e.target.textContent='Copied'}catch(x){$('#curl').select();e.target.textContent='Select and copy'}});
+  if($('#cshare'))$('#cshare').addEventListener('click',()=>navigator.share({title:'U3 Prism challenge',text:'Challenge '+ch.code+': same 10 questions, beat my score.',url}).catch(()=>{}));
+  if($('#cref'))$('#cref').addEventListener('click',()=>page(el,code));
+  if($('#cjoin'))$('#cjoin').addEventListener('click',async e=>{e.target.disabled=true;say('Reading your history…');
+    try{const m=await missed(10);if(!m.length){say('No missed questions in your history yet. You can still play once it is frozen.');return}await call('u3_chal_join',{p_code:code,p_items:m});page(el,code)}catch(x){say(msg(x));e.target.disabled=false}});
+  if($('#cfreeze'))$('#cfreeze').addEventListener('click',async e=>{e.target.disabled=true;say('Mixing the questions…');
+    try{// fill: random questions from the chapters of my own mistakes, used only if the pools give fewer than 10
+      const m=await missed(10),zones=new Set(m.map(r=>r[0]+'|'+chOf(r[0],itemOf(r)))),mk=new Set(m.map(key));
+      let fill=shuffle(poolOf((s,i)=>zones.has(s+'|'+chOf(s,i)))).filter(r=>!mk.has(key(r)));if(fill.length<N)fill=fill.concat(shuffle(poolOf()).filter(r=>!mk.has(key(r))));
+      await call('u3_chal_freeze',{p_code:code,p_fill:fill.slice(0,20)});page(el,code)}catch(x){say(msg(x));e.target.disabled=false}});
+  if($('#cstart'))$('#cstart').addEventListener('click',async e=>{e.target.disabled=true;say('');
+    try{const st=await call('u3_chal_start',{p_code:code});play(el,ch,st)}catch(x){say(msg(x));e.target.disabled=false}});
+}
+
+/* ---------- play ---------- */
+function play(el,ch,st){const code=ch.code,refs=ch.items,off=st.now-Date.now();
+  let sv=lget('chal-'+code);if(!sv||sv.started!==st.started)sv={started:st.started,k:0,ans:[]};
+  const elapsed=()=>Date.now()+off-st.started;
+  PLAY={code};let timer=null;
+  const tickClock=()=>{const c=el.querySelector('[data-clock]');if(!c||!el.isConnected||!PLAY||PLAY.code!==code){clearInterval(timer);return}c.textContent=fmtMs(elapsed())};
+  function step(){if(sv.k>=refs.length)return end();
+    const r=refs[sv.k],it=itemOf(r);
+    if(!it){sv.ans[sv.k]={ok:false,miss:true};sv.k++;lput('chal-'+code,sv);return step()}
+    setSubj(r[0]);
+    const order=it.type==='mcq'?shuffle(it.o.map((o,i)=>i)):[];
+    el.innerHTML=`<section class="stack" data-chal-play="${esc(code)}"><div class="row between" style="flex-wrap:wrap;gap:8px"><span class="chip oc">${esc(subjName(r[0]))}</span><span class="mono muted">${sv.k+1} / ${refs.length}</span><span class="chal-clock" data-clock aria-label="Time">${fmtMs(elapsed())}</span></div>
+      <div class="prog"><i style="width:${sv.k/refs.length*100}%"></i></div>
+      <article class="card"><div class="q"><p class="qtext">${esc(plain(it.q))}</p>
+      ${it.type==='mcq'?`<div class="opts">${order.map((oi,k)=>`<button type="button" class="opt" data-k="${oi}"><b>${'ABCDE'[k]}</b><span>${esc(plain(it.o[oi][0]))}</span></button>`).join('')}</div>`
+        :`<form class="stack" data-calc><label class="lbl" for="cval">Final answer</label><div class="row"><input type="text" inputmode="decimal" id="cval" autocomplete="off" placeholder="?"><button type="submit" class="primary">Answer</button></div><span class="small muted">Numbers only. Rounding to 2 decimals is fine.</span></form>`}
+      </div></article><p class="note">One try, no feedback until the end. Answers stay on your device: only your score and time are sent.</p></section>`;
+    const next=a=>{sv.ans[sv.k]=a;sv.k++;lput('chal-'+code,sv);window.scrollTo({top:0});step()};
+    if(it.type==='mcq')el.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{el.querySelectorAll('.opt').forEach(o=>o.disabled=true);b.setAttribute('aria-pressed','true');const k=+b.dataset.k;setTimeout(()=>next({ok:k===it.a,pick:k}),RM()?0:160)}));
+    else{const f=el.querySelector('[data-calc]'),inp=f.querySelector('input');setTimeout(()=>inp.focus(),30);
+      f.addEventListener('submit',e=>{e.preventDefault();const v=numOf(inp.value);if(isNaN(v)){inp.focus();inp.placeholder='Type a number';return}
+        const ans=Array.isArray(it.answer)?it.answer:[it.answer],x=ans[ans.length-1];
+        const ok=Math.abs(v-x)<=Math.max(it.tol!=null?it.tol:0.01,Math.abs(x)*(it.rtol!=null?it.rtol:0.002),Math.abs(x)>=1?0.005:0);next({ok,val:inp.value.trim()})})}
+  }
+  async function end(){clearInterval(timer);restore();PLAY=null;
+    const score=sv.ans.filter(a=>a&&a.ok).length;if(!sv.done){sv.done=true;sv.score=score;sv.ms=elapsed();lput('chal-'+code,sv)}
+    el.innerHTML=`<section class="card"><p class="muted"><span class="spin"></span> Sending your score…</p></section>`;
+    try{await call('u3_chal_submit',{p_code:code,p_score:sv.score,p_ms:sv.ms});page(el,code)}
+    catch(e){if(/already_played/.test(String(e.message)))return page(el,code);
+      el.innerHTML=`<section class="card"><h2 style="font-size:28px">${sv.score} / ${refs.length} · ${fmtMs(sv.ms)}</h2><div class="flag"><b>Score not sent yet</b><p>${esc(msg(e))} Your result is kept on this device and is sent when you open this challenge again.</p></div><div class="row"><button type="button" class="primary" id="cretry">Try again</button><a class="btn" href="#today">Back to today</a></div></section>`;
+      el.querySelector('#cretry').addEventListener('click',()=>end())}}
+  timer=setInterval(tickClock,500);step();
+}
+function numOf(v){v=String(v||'').trim().replace(/[\s %€$£]/g,'').replace(/−/g,'-');if(!v)return NaN;
+  if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v))v=v.replace(/,/g,'');else v=v.replace(',','.');return parseFloat(v)}
+
+/* ---------- engine hooks ---------- */
+const codeOf=h=>(h.match(/^challenge-([A-Za-z0-9]{6})$/)||[])[1];
+return {
+  on,
+  // called by the engine router for #challenges and #challenge-<CODE>
+  view(el,h,ctx){CTX=ctx||CTX;if(!on())return offPage(el);const c=codeOf(h);
+    if(h==='challenges')return home(el);if(c)return page(el,c.toUpperCase());return fail(el,'not_found',true)},
+  // true while a try is running on this very page: the router must not redraw it (cloud load, capabilities…)
+  keep(h){const c=codeOf(h);return !!(c&&PLAY&&PLAY.code===c.toUpperCase()&&document.querySelector('[data-chal-play="'+PLAY.code+'"]'))},
+  leave(){if(PLAY&&!document.querySelector('[data-chal-play]'))PLAY=null;restore()},
+  // exposed for tests
+  _t:{dailyIds,missed,rouletteDraw,pickFrom,poolOf,levelOf,itemOf,playable,numOf}
+};
 })();
 </script>
 <script>window.HUB=true;window.COURSES={};window.HUBMETA=[{"id":"strategy","short":"STR","label":"Strategy","sugg":"","suggSrc":"","title":"Strategy Atlas","brand":"Strategy <span>Atlas</span>","fonts":"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@400;600&display=swap","accent":"#8BD36A","accent2":"#6CC79A"},{"id":"finance","short":"FIN","label":"Finance","sugg":"","suggSrc":"","title":"Finance Terminal","brand":"FIN<span>/</span>TERMINAL","fonts":"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;700&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;600&display=swap","accent":"#F2A541","accent2":"#4AD08E"},{"id":"costcontrol","short":"CC","label":"Cost Control","sugg":"","suggSrc":"","title":"Cost Blueprint","brand":"COST<span>·</span>BLUEPRINT","fonts":"https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;700&family=Public+Sans:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap","accent":"#4F8DFF","accent2":"#5FD3A3"},{"id":"ob","short":"OB","label":"Org. Behavior","sugg":"","suggSrc":"","title":"OB Casebook","brand":"OB<span>/</span>CASEBOOK","fonts":"https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;600&display=swap","accent":"#F07A90","accent2":"#6CC9AE"},{"id":"ae","short":"AE","label":"Applied + Alt Eco","sugg":"","suggSrc":"","title":"Trade Compass","brand":"TRADE<span>⊕</span>COMPASS","fonts":"https://fonts.googleapis.com/css2?family=Sora:wght@600;800&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=Space+Mono:wght@400;700&display=swap","accent":"#3FD1C2","accent2":"#5ED1B4"},{"id":"cb","short":"CB","label":"Consumer Behavior","sugg":"","suggSrc":"","title":"Basket Lab","brand":"BASKET<span>●</span>LAB","fonts":"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;1,9..40,400&family=DM+Mono:wght@400;500&display=swap","accent":"#FF7A5C","accent2":"#4FD1C5"}];</script>
@@ -6689,6 +6972,7 @@ function vToday(){
   if(weak.length) acts.push([`Work on ${weak.length} weak point${weak.length>1?'s':''}`,'Concepts where you made mistakes recently, worst first.','#weak','Practise']);
   if(nc){const pre=S.pre[nc.n];acts.push([`${U} ${nc.n}: ${nc.title}`,pre?'Continue with the next concept.':'Start with a short pre-test. Guessing before you study helps you remember.',`#ch-${nc.n}`,pre?'Continue':'Pre-test']);}
   acts.push(['Mixed practice','Questions from different chapters and levels, mixed together.','#practice','Practise']);
+  if(window.CHAL&&window.CHAL.on()) acts.push(['Challenges','Today’s draw across every subject, or 10 questions against your friends. Ranked by score, then time.','#challenges','Play']);
   const a0=acts[0],rest=acts.slice(1),ps=Math.round(seenN/total*100);
   view.innerHTML=`
   <section class="hero"><div class="eyebrow"><span class="live"></span>${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</div><h1>Your route <span class="grad">for today</span></h1><p class="muted">Start with the dark tile. Each step is short. ${esc(C.subject)} · ${total} ${WD.concepts} · ${ITEMS.length} questions.</p></section>
@@ -7234,18 +7518,23 @@ addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()===
 
 /* ---------------- router ---------------- */
 if(C.labs&&C.labs.length){document.querySelectorAll('a[data-lab]').forEach(e=>e.hidden=false);PIDX.unshift({h:'#lab',t:'Method lab',k:'page',s:'exam case method step by step'})}
+if(window.CHAL&&window.CHAL.on()){document.querySelectorAll('[data-chal]').forEach(e=>e.hidden=false);PIDX.unshift({h:'#challenges',t:'Challenges',k:'page',s:'daily draw, play against friends'})}
 if(DR){document.querySelectorAll('[data-drill]').forEach(e=>e.hidden=false);PIDX.unshift({h:'#drill',t:'Formula drills',k:'page',s:'calculation paper practice'})}
 function route(){
   clearInterval(examTimer);
   const raw=(location.hash||'#today').slice(1);
   if(raw.startsWith('hub')||(raw.includes('--')&&raw.split('--')[0]!==C.id))return;
   const h=raw.includes('--')?(raw.split('--')[1]||'today'):(raw||'today');
-  const tab=h.startsWith('ch')||h.startsWith('c-')||h.startsWith('pre-')?'chapters':h.startsWith('exam')?'exam':h.startsWith('feynman')?'feynman':h==='lab'?'lab':['review','weak','retention'].includes(h)?'practice':h;
+  /* challenges (challenges.js): a running try must survive re-renders; other pages give the subject theme back */
+  if(window.CHAL){if(window.CHAL.keep(h))return;window.CHAL.leave()}
+  if(window.HUB)document.documentElement.dataset.subject=C.id;
+  const tab=h.startsWith('challenge')?'challenges':h.startsWith('ch')||h.startsWith('c-')||h.startsWith('pre-')?'chapters':h.startsWith('exam')?'exam':h.startsWith('feynman')?'feynman':h==='lab'?'lab':['review','weak','retention'].includes(h)?'practice':h;
   document.querySelectorAll('a.navlink').forEach(a=>{a.toggleAttribute('aria-current',false);if(a.getAttribute('href')==='#'+tab)a.setAttribute('aria-current','page')});
   if(h==='today')vToday();else if(h==='chapters')vChapters();else if(/^ch-\d+$/.test(h))vChapter(+h.slice(3));else if(/^pre-\d+$/.test(h))vPre(+h.slice(4));
   else if(h.startsWith('c-'))vConcept(h.slice(2));else if(h==='practice')vPractice();else if(h==='review')vReview();else if(h==='weak')vWeak();else if(h==='retention')vRetention();
   else if(h==='feynman')vFeynman();else if(h.startsWith('feynman-'))vFeynman(h.slice(8));else if(h==='map')vMap();else if(h==='sheets'||h==='mindmap')vSheets();else if(h==='errors')vErrors();
-  else if(h==='exam')vExam();else if(/^exam-\w+$/.test(h))vExamRun(h.slice(5));else if(h==='progress')vProgress();else if(h==='glossary')vGlossary();else if(h==='drill')vDrill();else if(h==='lab')vLab();else vToday();
+  else if(h==='exam')vExam();else if(/^exam-\w+$/.test(h))vExamRun(h.slice(5));else if(h==='progress')vProgress();else if(h==='glossary')vGlossary();else if(h==='drill')vDrill();else if(h==='lab')vLab();
+  else if((h==='challenges'||/^challenge-\w+$/.test(h))&&window.CHAL)window.CHAL.view(view,h,{C});else vToday();
   bindMics(view);
   view.style.animation='none';void view.offsetWidth;view.style.animation='';
   sideMeter();
@@ -7260,7 +7549,7 @@ document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest
 route();
 setSync('local');
 initStore();
-Promise.all([cap('sample'),cap('tts'),initDictation()]).then(()=>{const h=location.hash;if(!/exam-|pre-|review|weak|retention/.test(h)&&!view.querySelector('textarea:focus'))route()});
+Promise.all([cap('sample'),cap('tts'),initDictation()]).then(()=>{const h=location.hash;if(!/exam-|pre-|review|weak|retention|challenge/.test(h)&&!view.querySelector('textarea:focus'))route()});
 };
 if(!window.HUB)window.bootEngine();
 </script>
@@ -7428,7 +7717,7 @@ html:not(.hubmode) body{animation:fadein .5s var(--ease)}
   <div class="hub-vignette" aria-hidden="true"></div>
   <div class="hub-cursor" id="hcur" aria-hidden="true"></div>
   <header class="hnav"><a class="hlogo" href="#hub"><b>PRISM</b><span>U3</span></a><span data-acct></span>
-    <nav aria-label="Hub sections"><a href="#hub-mission">Today</a><a href="#hub-subjects">Subjects</a><a href="#hub-exams">Exams</a><a href="#hub-method">Method</a><a href="#hub-admin" data-admin hidden>Admin</a></nav>
+    <nav aria-label="Hub sections"><a href="#hub-mission">Today</a><a href="#hub-subjects">Subjects</a><a href="#hub-exams">Exams</a><a href="#challenges" data-chalhub hidden>Challenges</a><a href="#hub-method">Method</a><a href="#hub-admin" data-admin hidden>Admin</a></nav>
     <span class="hpill" id="hglobal">0% studied</span></header>
   <section class="hhero">
     <div class="hey"><span class="hdot"></span>EM Normandie · U3 · <b id="hcount"></b></div>
@@ -7508,6 +7797,9 @@ function mission(){const out=[];
     if(s.next){const n=s.next.n,done=s.pre[n];const U=C.unit||'Chapter';
       out.push({m,score:(s.left!=null?30+40/s.left:20)-(s.pct/10),tag:`${U} ${n}`,t:`${nm}: ${s.next.title}`,p:done?'Continue with the next concept.':'Start with the short pre-test. Low scores are normal.',h:done?`#${m.id}--ch-${n}`:`#${m.id}--pre-${n}`,go:done?'Continue':'Pre-test'})}});
   return out.sort((a,b)=>b.score-a.score).slice(0,7)}
+/* Challenges (challenges.js) open inside a subject page: link to the last subject used, shown only with an online account */
+const chalOn=()=>!!(window.CHAL&&window.CHAL.on());
+function chalHref(){const last=booted||mem.get();return '#'+(last&&COURSES[last]?last:META[0].id)+'--challenges'}
 function renderHub(){
   const all=META.map(m=>({m,s:stats(m)}));const C0=META.map(m=>COURSES[m.id]);
   const nC=C0.reduce((a,c)=>a+c.concepts.length,0),nI=C0.reduce((a,c)=>a+c.items.length,0),nE=C0.reduce((a,c)=>a+Object.keys(c.exams||{}).length,0);
@@ -7519,6 +7811,8 @@ function renderHub(){
   hs.innerHTML=[[nC,'concepts'],[nI,'questions'],[nE,'mock exams'],[nextEx,nextEx!=null?'days to the next exam':'set your exam dates']].map(x=>`<div class="hstat"><b data-n="${x[0]==null?'':x[0]}">${x[0]==null?'—':x[0]}</b><span>${x[1]}</span></div>`).join('');
   hs.querySelectorAll('b[data-n]').forEach(b=>{if(b.dataset.n!=='')count(b,+b.dataset.n)});
   const ms=mission();document.getElementById('hgo').href=ms[0]?ms[0].h:'#hub-subjects';
+  document.querySelectorAll('[data-chalhub]').forEach(a=>{a.hidden=!chalOn();a.href=chalHref()});
+  if(chalOn()){const cm=META.find(x=>x.id===(chalHref().slice(1).split('--')[0]))||META[0];ms.push({m:cm,tag:'Challenges',t:'Daily draw: 10 questions from every subject',p:'Same questions for everyone today. Or challenge friends with a code.',h:chalHref(),go:'Play'})}
   document.getElementById('hqueue').innerHTML=ms.map((x,i)=>`<a class="hq${i===0?' top':''}" href="${x.h}" data-sid="${x.m.id}" style="--a:${x.m.accent}"><div style="display:grid;gap:10px"><span class="tag"><i></i>${esc(COURSES[x.m.id].subject)} · ${esc(x.tag)}</span><h3>${esc(x.t)}</h3><p>${esc(x.p)}</p></div><span class="go">${esc(x.go)}</span></a>`).join('');
   document.getElementById('hlist').innerHTML=all.map(({m,s},i)=>{const C=COURSES[m.id];return `<a class="hrow" href="#${m.id}--today" data-sid="${m.id}" style="--a:${m.accent}"><span class="hidx"><i></i>${String(i+1).padStart(2,'0')} / ${String(META.length).padStart(2,'0')}</span><span class="hname">${esc(m.label||C.subject)}</span><span class="hmeta"><span><b>${C.chapters.length}</b> ${esc((C.words&&C.words.chapters)||'chapters')} · <b>${C.concepts.length}</b> concepts</span><span><b>${s.due}</b> due · <b>${s.mocks}</b> mocks taken</span><span>${s.left!=null?`exam in <b>${s.left} d</b>`:'no exam date yet'}</span></span><span class="hring" style="--p:${s.pct}">${s.pct}%</span><span class="harrow" aria-hidden="true">→</span></a>`}).join('');
   document.getElementById('hexams').innerHTML=all.map(({m,s})=>{const C=COURSES[m.id];return `<div class="hex" style="--a:${m.accent}"><span class="tag"><i></i>${esc(m.label||C.subject)}</span><b>${s.left!=null?s.left:'—'}<small>${s.left!=null?'days':'no date'}</small></b><div class="bar"><i style="width:${s.left!=null?Math.max(4,100-Math.min(100,s.left/60*100)):0}%"></i></div><label class="tag" for="ex-${m.id}">Exam date</label>${m.sugg&&s.ed===m.sugg?`<span class="hsug">${esc(m.suggSrc)}</span>`:""}<input type="date" id="ex-${m.id}" data-ex="${m.id}" value="${esc(s.ed)}"></div>`}).join('');
